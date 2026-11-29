@@ -112,6 +112,15 @@ class ChatController extends GetxController {
         temperature: temperature.value,
       );
 
+      // Tell the user when older turns were omitted to fit the model context.
+      final trimmed = _llm.lastTrimmedMessages.value;
+      if (trimmed > 0) {
+        streamedResponse.value =
+            'ℹ️ Older conversation messages were omitted to fit the model context.\n\n';
+        aiMsg.content = streamedResponse.value;
+        chats.refresh();
+      }
+
       await for (final token in stream) {
         streamedResponse.value += token;
         aiMsg.content = streamedResponse.value;
