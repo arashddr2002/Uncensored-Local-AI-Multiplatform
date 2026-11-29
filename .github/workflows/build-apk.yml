@@ -31,7 +31,7 @@ jobs:
         run: flutter pub get
 
       - name: Build APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation
+        run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation --verbose
 
       - name: List build outputs
         if: always()
