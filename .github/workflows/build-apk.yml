@@ -3,7 +3,7 @@ name: Build ARM64 APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, fix/gemma-context-budget ]
+    branches: [ main, fix/gemma-context-budget, fix/gemma-context-budget-side-by-side ]
   pull_request:
     branches: [ main ]
 
