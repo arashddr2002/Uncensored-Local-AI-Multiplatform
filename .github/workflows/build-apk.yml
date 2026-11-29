@@ -1,9 +1,9 @@
-name: Build APK (Spanish Translation)
+name: Build ARM64 APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main, spanish-translation, traduccion-al-espanol ]
+    branches: [ main, fix/gemma-context-budget ]
 
 jobs:
   build:
@@ -28,7 +28,7 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Build APK (arm64)
+      - name: Build APK (arm64-v8a)
         run: flutter build apk --release --target-platform android-arm64
 
       - name: List build outputs
@@ -39,6 +39,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: app-arm64-v8a-release-spanish
+          name: app-arm64-v8a-release
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: warn
