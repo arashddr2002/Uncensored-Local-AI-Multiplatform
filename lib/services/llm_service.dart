@@ -27,6 +27,10 @@ class LlmService extends GetxService {
   final loadingStatusMsg = ''.obs;
   bool _loadingCancelled = false;
 
+  /// Context window selected when the model is loaded.
+  final contextTokens = 1024.obs;
+  final lastTrimmedMessages = 0.obs;
+
   StreamSubscription? _generateSub;
 
   String get loadedModelFilename {
@@ -151,6 +155,7 @@ class LlmService extends GetxService {
       // Desktop can handle 2048, but Android devices with limited RAM
       // need 1024 to avoid the Low Memory Killer (LMK).
       final contextSize = Platform.isAndroid ? 1024 : 2048;
+      contextTokens.value = contextSize;
 
       // Map the string backend to GpuBackend enum
       final storage = Get.find<ChatStorageService>();
@@ -257,91 +262,96 @@ class LlmService extends GetxService {
     r'<\|user\|>|<\|im_start\|>\s*user|<start_of_turn>\s*user|\[INST\]',
   );
 
-  /// Generate a streaming response.
-  /// [messages] is a list of {role, content} maps.
-  /// [systemPrompt] is prepended as a system message.
-  /// Returns a Stream of String tokens.
+  /// Conservative context budgeting. Keep room for the model's answer.
+  /// Persian and multilingual text can tokenize more densely than English,
+  /// so use a conservative character ratio rather than a loose estimate.
+  static const double _charsPerToken = 2.0;
+
+  static int _estimateTokens(String text) =>
+      (text.runes.length / _charsPerToken).ceil() + 8;
+
+  List<LlamaChatMessage> trimToContext(
+    List<LlamaChatMessage> messages, {
+    int reserveTokens = 384,
+  }) {
+    final budget = contextTokens.value - reserveTokens;
+    if (budget <= 0) {
+      lastTrimmedMessages.value = 0;
+      return messages;
+    }
+
+    final system = messages
+        .where((m) => m.role == LlamaChatRole.system)
+        .toList(growable: false);
+    final turns = messages
+        .where((m) => m.role != LlamaChatRole.system)
+        .toList();
+
+    var total = messages.fold<int>(
+      0,
+      (sum, m) => sum + _estimateTokens(m.content),
+    );
+
+    var dropped = 0;
+    // Keep the newest message even if it alone exceeds the available budget.
+    while (total > budget && turns.length > 1) {
+      total -= _estimateTokens(turns.removeAt(0).content);
+      dropped++;
+    }
+
+    lastTrimmedMessages.value = dropped;
+    return dropped == 0 ? messages : [...system, ...turns];
+  }
+
+  static LlamaChatRole _roleFromString(String? role) {
+    switch (role) {
+      case 'system':
+      case 'developer':
+        return LlamaChatRole.system;
+      case 'assistant':
+        return LlamaChatRole.assistant;
+      case 'tool':
+        return LlamaChatRole.tool;
+      default:
+        return LlamaChatRole.user;
+    }
+  }
+
+  /// Generate chat using the model's GGUF chat template and a bounded history.
   Stream<String> generate({
     required List<Map<String, String>> messages,
     String? systemPrompt,
     double temperature = 0.7,
-  }) async* {
-    if (_engine == null || !isLoaded.value) {
-      throw StateError('No model loaded. Call loadModel() first.');
+  }) {
+    final chatMessages = <LlamaChatMessage>[];
+
+    if (systemPrompt != null && systemPrompt.isNotEmpty) {
+      chatMessages.add(
+        LlamaChatMessage.fromText(
+          role: LlamaChatRole.system,
+          text: systemPrompt,
+        ),
+      );
     }
-    if (isGenerating.value) {
-      throw StateError('Another generation is already in progress.');
+
+    for (final message in messages) {
+      chatMessages.add(
+        LlamaChatMessage.fromText(
+          role: _roleFromString(message['role']),
+          text: message['content'] ?? '',
+        ),
+      );
     }
 
-    isGenerating.value = true;
-    tokensPerSecond.value = 0.0;
-    final stopwatch = Stopwatch()..start();
-    int tokenCount = 0;
-
-    // Buffer to detect multi-token stop sequences
-    String buffer = '';
-
-    try {
-      // Build the full prompt from messages
-      final prompt = _buildPrompt(messages, systemPrompt);
-
-      await for (final token in _engine!.generate(prompt)) {
-        tokenCount++;
-        if (stopwatch.elapsedMilliseconds > 0) {
-          tokensPerSecond.value =
-              tokenCount / (stopwatch.elapsedMilliseconds / 1000);
-        }
-
-        // Accumulate into buffer for stop-pattern detection
-        buffer += token;
-
-        // Check if model is hallucinating a user turn — stop immediately
-        if (_userTurnPattern.hasMatch(buffer)) {
-          final cleaned = buffer
-              .replaceAll(_stopPatterns, '')
-              .replaceAll(_userTurnPattern, '')
-              .trim();
-          if (cleaned.isNotEmpty) {
-            yield cleaned;
-          }
-          break;
-        }
-
-        // Check if buffer contains any stop pattern
-        if (_stopPatterns.hasMatch(buffer)) {
-          // Yield everything before the stop pattern, then stop
-          final cleaned = buffer.replaceAll(_stopPatterns, '').trim();
-          if (cleaned.isNotEmpty) {
-            yield cleaned;
-          }
-          break;
-        }
-
-        // If buffer is getting long enough that we know it's safe, flush it
-        // Keep last 30 chars to detect split stop sequences
-        if (buffer.length > 40) {
-          final safe = buffer.substring(0, buffer.length - 30);
-          buffer = buffer.substring(buffer.length - 30);
-          yield safe;
-        }
-      }
-
-      // Flush any remaining buffer (cleaning all control patterns)
-      if (buffer.isNotEmpty) {
-        final cleaned = buffer
-            .replaceAll(_stopPatterns, '')
-            .replaceAll(_userTurnPattern, '')
-            .trim();
-        if (cleaned.isNotEmpty) {
-          yield cleaned;
-        }
-      }
-    } finally {
-      stopwatch.stop();
-      lastGenerationTokens.value = tokenCount;
-      lastGenerationSpeed.value = tokensPerSecond.value;
-      isGenerating.value = false;
-    }
+    return generateChatCompletion(
+      messages: trimToContext(chatMessages),
+      params: GenerationParams(
+        temp: temperature,
+        penalty: 1.0,
+        topP: 0.95,
+        minP: 0.05,
+      ),
+    );
   }
 
   /// Generate a chat completion using llamadart's chat-template API.
@@ -429,31 +439,6 @@ class LlmService extends GetxService {
       final wakelockService = Get.find<WakelockService>();
       await wakelockService.disable();
     } catch (_) {}
-  }
-
-  /// Build a single prompt string from chat messages.
-  String _buildPrompt(
-    List<Map<String, String>> messages,
-    String? systemPrompt,
-  ) {
-    final buffer = StringBuffer();
-
-    if (systemPrompt != null && systemPrompt.isNotEmpty) {
-      buffer.writeln('<|system|>');
-      buffer.writeln(systemPrompt);
-      buffer.writeln('<|end|>');
-    }
-
-    for (final msg in messages) {
-      final role = msg['role'] ?? 'user';
-      final content = msg['content'] ?? '';
-      buffer.writeln('<|$role|>');
-      buffer.writeln(content);
-      buffer.writeln('<|end|>');
-    }
-
-    buffer.writeln('<|assistant|>');
-    return buffer.toString();
   }
 
   @override
