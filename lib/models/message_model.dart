@@ -41,10 +41,35 @@ class MessageModel extends HiveObject {
   bool get isAssistant => role == MessageRole.assistant;
   bool get isSystem => role == MessageRole.system;
 
+  String _contentForModel() {
+    if (role != MessageRole.assistant) return content;
+
+    final marker = RegExp(
+      r'<\\|channel\\|?>\\s*(thought|analysis|final)\\s*|<channel\\|>',
+      caseSensitive: false,
+    );
+    if (!marker.hasMatch(content)) return content;
+
+    final answer = StringBuffer();
+    var channel = 'final';
+    var cursor = 0;
+    for (final match in marker.allMatches(content)) {
+      if (channel == 'final' && match.start > cursor) {
+        answer.write(content.substring(cursor, match.start));
+      }
+      channel = match.group(1)?.toLowerCase() ?? 'final';
+      cursor = match.end;
+    }
+    if (channel == 'final' && cursor < content.length) {
+      answer.write(content.substring(cursor));
+    }
+    return answer.toString().trim();
+  }
+
   Map<String, String> toLlamaMessage() {
     return {
       'role': role.name,
-      'content': content,
+      'content': _contentForModel(),
     };
   }
 }
