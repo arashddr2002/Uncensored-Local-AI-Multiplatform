@@ -90,8 +90,14 @@ class ChatController extends GetxController {
     chats.refresh();
 
     // Build message history for LLM
-    final history = chat.messages
+    final conversationMessages = chat.messages
         .where((m) => !m.isSystem)
+        .toList(growable: false);
+    final summarizedCount = chat.contextSummaryMessageCount
+        .clamp(0, conversationMessages.length)
+        .toInt();
+    final history = conversationMessages
+        .skip(summarizedCount)
         .map((m) => m.toLlamaMessage())
         .toList();
 
@@ -115,14 +121,18 @@ class ChatController extends GetxController {
 
       // Persist the compact memory before generation finishes, so it survives
       // app restarts and is available on the next turn.
-      if (_llm.lastContextSummary != chat.contextSummary) {
+      final trimmed = _llm.lastTrimmedMessages.value;
+      if (trimmed > 0) {
+        chat.contextSummaryMessageCount =
+            (summarizedCount + trimmed).clamp(0, conversationMessages.length).toInt();
+      }
+      if (_llm.lastContextSummary != chat.contextSummary || trimmed > 0) {
         chat.contextSummary = _llm.lastContextSummary;
         await _storage.saveChat(chat);
         chats.refresh();
       }
 
-      // Tell the user when older turns were omitted to fit the model context.
-      final trimmed = _llm.lastTrimmedMessages.value;
+      // Tell the user when older turns were moved into compact memory.
       if (trimmed > 0) {
         streamedResponse.value =
             '🧠 بخش‌های قدیمی گفتگو به حافظهٔ خلاصه‌شده منتقل شدند.\n\n';
