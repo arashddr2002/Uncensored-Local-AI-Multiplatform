@@ -323,12 +323,12 @@ class LlmService extends GetxService {
       var content = message.content
           .replaceAll(
             RegExp(
-              r'<\\|channel\\|?>\\s*(thought|analysis)\\s*[\\s\\S]*?(?:<channel\\|>|$)',
+              r'<\|channel\|?>\s*(thought|analysis)\s*[\s\S]*?(?:<channel\|>|$)',
               caseSensitive: false,
             ),
             '',
           )
-          .replaceAll(RegExp(r'\\s+'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
       if (content.isEmpty) continue;
       final limit = message.role == LlamaChatRole.user ? 150 : 180;
@@ -337,13 +337,13 @@ class LlmService extends GetxService {
       lines.add('- $role: $content');
     }
     final recent = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
-    return recent.join('\\n');
+    return recent.join('\n');
   }
 
   static String _mergeContextSummary(String previous, String added) {
     final combined = [previous.trim(), added.trim()]
         .where((part) => part.isNotEmpty)
-        .join('\\n');
+        .join('\n');
     if (combined.length <= 1000) return combined;
     return combined.substring(combined.length - 1000);
   }
@@ -351,8 +351,8 @@ class LlmService extends GetxService {
   static String _promptWithMemory(String basePrompt, String summary) {
     if (summary.trim().isEmpty) return basePrompt;
     final memory = 'Conversation memory from earlier turns (use as context; '
-        'the details below are a compact record, not a new user request):\\n$summary';
-    return basePrompt.trim().isEmpty ? memory : '${basePrompt.trim()}\\n\\n$memory';
+        'the details below are a compact record, not a new user request):\n$summary';
+    return basePrompt.trim().isEmpty ? memory : '${basePrompt.trim()}\n\n$memory';
   }
 
   static LlamaChatRole _roleFromString(String? role) {
