@@ -109,14 +109,23 @@ class ChatController extends GetxController {
         systemPrompt: chat.systemPrompt.isNotEmpty
             ? chat.systemPrompt
             : systemPrompt.value,
+        contextSummary: chat.contextSummary,
         temperature: temperature.value,
       );
+
+      // Persist the compact memory before generation finishes, so it survives
+      // app restarts and is available on the next turn.
+      if (_llm.lastContextSummary != chat.contextSummary) {
+        chat.contextSummary = _llm.lastContextSummary;
+        await _storage.saveChat(chat);
+        chats.refresh();
+      }
 
       // Tell the user when older turns were omitted to fit the model context.
       final trimmed = _llm.lastTrimmedMessages.value;
       if (trimmed > 0) {
         streamedResponse.value =
-            'ℹ️ Older conversation messages were omitted to fit the model context.\n\n';
+            '🧠 بخش‌های قدیمی گفتگو به حافظهٔ خلاصه‌شده منتقل شدند.\n\n';
         aiMsg.content = streamedResponse.value;
         chats.refresh();
       }
