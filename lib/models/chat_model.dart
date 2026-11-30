@@ -26,6 +26,11 @@ class ChatModel extends HiveObject {
   @HiveField(6)
   DateTime updatedAt;
 
+  // Compact memory of older turns omitted from the active model context.
+  // Field 7 is additive, so existing Hive chat records remain readable.
+  @HiveField(7)
+  String contextSummary;
+
   ChatModel({
     required this.id,
     this.title = 'New Chat',
@@ -34,6 +39,7 @@ class ChatModel extends HiveObject {
     List<MessageModel>? messages,
     DateTime? createdAt,
     DateTime? updatedAt,
+    this.contextSummary = '',
   })  : messages = messages ?? [],
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
