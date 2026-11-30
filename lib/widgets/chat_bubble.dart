@@ -7,52 +7,50 @@ import '../theme/app_colors.dart';
 import '../models/message_model.dart';
 import '../services/llm_service.dart';
 
-class ChatBubble extends StatelessWidget {
-  final MessageModel message;
-  /// If true, this is the last AI message and we show speed info
-  final bool showSpeed;
+class _ParsedChannels {
+  final String thought;
+  final String analysis;
+  final String finalText;
 
-  const ChatBubble({super.key, required this.message, this.showSpeed = false});
+  const _ParsedChannels({
+    this.thought = '',
+    this.analysis = '',
+    this.finalText = '',
+  });
 
-  @override
-  Widget build(BuildContext context) {
-    final isUser = message.isUser;
-    final isSmall = MediaQuery.of(context).size.width < 600;
-    final hPad = isSmall ? 16.0 : 24.0;
-
-    return Container(
-      width: double.infinity,
-      color: isUser ? Colors.transparent : context.bgMsgAi,
-      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Avatar
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: isUser ? context.textM : AppColors.accent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              isUser ? Icons.person_rounded : Icons.bolt_rounded,
-              size: 16,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(width: 14),
-
-          // Content
-          Expanded(
-            child: _buildContent(context, isUser),
-          ),
-        ],
-      ),
+  factory _ParsedChannels.parse(String raw) {
+    final marker = RegExp(
+      r'<\\|channel\\|?>\\s*(thought|analysis|final)\\s*|<channel\\|>',
+      caseSensitive: false,
     );
-  }
+    if (!marker.hasMatch(raw)) return _ParsedChannels(finalText: raw);
 
-  Widget _buildContent(BuildContext context, bool isUser) {
+    final parts = <String, StringBuffer>{
+      'thought': StringBuffer(),
+      'analysis': StringBuffer(),
+      'final': StringBuffer(),
+    };
+    var channel = 'final';
+    var cursor = 0;
+
+    for (final match in marker.allMatches(raw)) {
+      if (match.start > cursor) {
+        parts[channel]!.write(raw.substring(cursor, match.start));
+      }
+      final nextChannel = match.group(1);
+      if (nextChannel != null) {
+        channel = nextChannel.toLowerCase();
+      } else {
+        // The app/model's closing channel marker means subsequent plain text
+        // belongs to the user-facing answer unless another channel opens.
+        channel = 'final';
+      }
+      cursor = match.end;
+    }
+    if (cursor < raw.length) parts[channel]!.write(raw.substring(cursor));
+
+    return _ParsedChannels(
+      thought: parts['thought']!.toString().trim(  Widget _buildContent(BuildContext context, bool isUser) {
     if (isUser) {
       return Padding(
         padding: const EdgeInsets.only(top: 3),
@@ -67,62 +65,91 @@ class ChatBubble extends StatelessWidget {
       );
     }
 
-    // AI: render markdown
+    final parsed = _ParsedChannels.parse(message.content);
+    final copyText = parsed.finalText.isNotEmpty
+        ? parsed.finalText
+        : [parsed.thought, parsed.analysis].where((s) => s.isNotEmpty).join('\\n\\n');
+
+    Widget markdown(String data) => MarkdownBody(
+          data: data,
+          selectable: true,
+          styleSheet: MarkdownStyleSheet(
+            p: TextStyle(fontSize: 15, color: context.text, height: 1.7),
+            h1: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: context.text),
+            h2: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: context.text),
+            h3: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: context.text),
+            code: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 13,
+              color: const Color(0xFFE6EDF3),
+              backgroundColor: context.isDark
+                  ? Colors.white.withOpacity(0.08)
+                  : Colors.black.withOpacity(0.06),
+            ),
+            codeblockDecoration: BoxDecoration(
+              color: const Color(0xFF1E1E2E),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            codeblockPadding: const EdgeInsets.all(14),
+            blockquoteDecoration: BoxDecoration(
+              color: AppColors.accent.withOpacity(0.08),
+              border: const Border(
+                left: BorderSide(color: AppColors.accent, width: 3),
+              ),
+            ),
+            blockquotePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            listBullet: TextStyle(color: context.text),
+            tableHead: TextStyle(fontWeight: FontWeight.w600, color: context.text, fontSize: 14),
+            tableBody: TextStyle(color: context.text, fontSize: 14),
+            tableBorder: TableBorder.all(color: context.border),
+            tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            horizontalRuleDecoration: BoxDecoration(
+              border: Border(top: BorderSide(color: context.border)),
+            ),
+          ),
+        );
+
+    final hasThought = parsed.thought.isNotEmpty || parsed.analysis.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 3),
-          child: MarkdownBody(
-            data: message.content,
-            selectable: true,
-            styleSheet: MarkdownStyleSheet(
-              p: TextStyle(fontSize: 15, color: context.text, height: 1.7),
-              h1: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: context.text),
-              h2: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: context.text),
-              h3: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: context.text),
-              code: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 13,
-                color: const Color(0xFFE6EDF3),
-                backgroundColor: context.isDark
-                    ? Colors.white.withOpacity(0.08)
-                    : Colors.black.withOpacity(0.06),
+        if (hasThought)
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 10),
+              leading: Icon(Icons.psychology_alt_rounded, color: context.textD, size: 20),
+              title: Text(
+                'متن تحلیل تولیدشده توسط مدل',
+                style: TextStyle(fontSize: 13, color: context.textD, fontWeight: FontWeight.w600),
               ),
-              codeblockDecoration: BoxDecoration(
-                color: const Color(0xFF1E1E2E),
-                borderRadius: BorderRadius.circular(8),
+              subtitle: Text(
+                'اختیاری · برای مشاهده باز کن',
+                style: TextStyle(fontSize: 11, color: context.textD),
               ),
-              codeblockPadding: const EdgeInsets.all(14),
-              blockquoteDecoration: BoxDecoration(
-                color: AppColors.accent.withOpacity(0.08),
-                border: const Border(
-                  left: BorderSide(color: AppColors.accent, width: 3),
-                ),
-              ),
-              blockquotePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              listBullet: TextStyle(color: context.text),
-              tableHead: TextStyle(fontWeight: FontWeight.w600, color: context.text, fontSize: 14),
-              tableBody: TextStyle(color: context.text, fontSize: 14),
-              tableBorder: TableBorder.all(color: context.border),
-              tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              horizontalRuleDecoration: BoxDecoration(
-                border: Border(top: BorderSide(color: context.border)),
-              ),
+              children: [
+                if (parsed.thought.isNotEmpty) markdown(parsed.thought),
+                if (parsed.analysis.isNotEmpty) ...[
+                  if (parsed.thought.isNotEmpty) const SizedBox(height: 8),
+                  markdown(parsed.analysis),
+                ],
+              ],
             ),
           ),
-        ),
-
-        // Action row: Copy + Speed
+        if (parsed.finalText.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: markdown(parsed.finalText),
+          ),
         if (message.content.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Row(
               children: [
-                // Copy button
                 InkWell(
                   onTap: () {
-                    Clipboard.setData(ClipboardData(text: message.content));
+                    Clipboard.setData(ClipboardData(text: copyText));
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text('Copied to clipboard'),
@@ -136,6 +163,42 @@ class ChatBubble extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.copy_rounded, size: 14, color: context.textD),
+                        const SizedBox(width: 4),
+                        Text('Copy', style: TextStyle(fontSize: 12, color: context.textD)),
+                      ],
+                    ),
+                  ),
+                ),
+                if (showSpeed) ...[
+                  const SizedBox(width: 12),
+                  Obx(() {
+                    final llm = Get.find<LlmService>();
+                    final speed = llm.isGenerating.value
+                        ? llm.tokensPerSecond.value
+                        : llm.lastGenerationSpeed.value;
+                    if (speed <= 0) return const SizedBox.shrink();
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.speed_rounded, size: 14, color: context.textD),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${speed.toStringAsFixed(1)} t/s',
+                          style: TextStyle(fontSize: 12, color: context.textD),
+                        ),
+                      ],
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+ mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(Icons.copy_rounded, size: 14, color: context.textD),
                         const SizedBox(width: 4),
