@@ -336,16 +336,17 @@ class LlmService extends GetxService {
       final role = message.role == LlamaChatRole.user ? 'User' : 'Assistant';
       lines.add('- $role: $content');
     }
-    final recent = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
-    return recent.join('\n');
+    final recent = lines.length > 6 ? lines.sublist(lines.length - 6) : lines;
+    final compact = recent.join('\n');
+    return compact.length <= 600 ? compact : compact.substring(compact.length - 600);
   }
 
   static String _mergeContextSummary(String previous, String added) {
     final combined = [previous.trim(), added.trim()]
         .where((part) => part.isNotEmpty)
         .join('\n');
-    if (combined.length <= 1000) return combined;
-    return combined.substring(combined.length - 1000);
+    if (combined.length <= 600) return combined;
+    return combined.substring(combined.length - 600);
   }
 
   static String _promptWithMemory(String basePrompt, String summary) {
