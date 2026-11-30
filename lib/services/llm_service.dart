@@ -30,6 +30,8 @@ class LlmService extends GetxService {
   /// Context window selected when the model is loaded.
   final contextTokens = 1024.obs;
   final lastTrimmedMessages = 0.obs;
+  final lastOmittedMessages = <LlamaChatMessage>[];
+  String lastContextSummary = '';
 
   StreamSubscription? _generateSub;
 
@@ -275,32 +277,82 @@ class LlmService extends GetxService {
     int reserveTokens = 384,
   }) {
     final budget = contextTokens.value - reserveTokens;
-    if (budget <= 0) {
-      lastTrimmedMessages.value = 0;
-      return messages;
-    }
+    lastOmittedMessages.clear();
+    lastTrimmedMessages.value = 0;
+    if (budget <= 0) return messages;
 
     final system = messages
         .where((m) => m.role == LlamaChatRole.system)
         .toList(growable: false);
-    final turns = messages
-        .where((m) => m.role != LlamaChatRole.system)
-        .toList();
-
-    var total = messages.fold<int>(
-      0,
-      (sum, m) => sum + _estimateTokens(m.content),
-    );
-
-    var dropped = 0;
-    // Keep the newest message even if it alone exceeds the available budget.
-    while (total > budget && turns.length > 1) {
-      total -= _estimateTokens(turns.removeAt(0).content);
-      dropped++;
+    final turns = <List<LlamaChatMessage>>[];
+    for (final message in messages.where((m) => m.role != LlamaChatRole.system)) {
+      if (message.role == LlamaChatRole.user || turns.isEmpty) {
+        turns.add([message]);
+      } else {
+        // Keep assistant/tool replies attached to the user turn that caused them.
+        turns.last.add(message);
+      }
     }
 
-    lastTrimmedMessages.value = dropped;
-    return dropped == 0 ? messages : [...system, ...turns];
+    int totalTokens() => system.fold<int>(
+          0,
+          (sum, m) => sum + _estimateTokens(m.content),
+        ) +
+        turns.fold<int>(
+          0,
+          (sum, turn) =>
+              sum + turn.fold<int>(0, (n, m) => n + _estimateTokens(m.content)),
+        );
+
+    while (totalTokens() > budget && turns.length > 1) {
+      lastOmittedMessages.addAll(turns.removeAt(0));
+    }
+
+    lastTrimmedMessages.value = lastOmittedMessages.length;
+    return [
+      ...system,
+      ...turns.expand((turn) => turn),
+    ];
+  }
+
+  /// Builds a compact, extractive memory from omitted turns. This deliberately
+  /// preserves user topics and key answer fragments rather than inventing facts.
+  static String summarizeOmittedMessages(List<LlamaChatMessage> omitted) {
+    final lines = <String>[];
+    for (final message in omitted) {
+      var content = message.content
+          .replaceAll(
+            RegExp(
+              r'<\\|channel\\|?>\\s*(thought|analysis)\\s*[\\s\\S]*?(?:<channel\\|>|$)',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .replaceAll(RegExp(r'\\s+'), ' ')
+          .trim();
+      if (content.isEmpty) continue;
+      final limit = message.role == LlamaChatRole.user ? 150 : 180;
+      if (content.length > limit) content = '${content.substring(0, limit)}…';
+      final role = message.role == LlamaChatRole.user ? 'User' : 'Assistant';
+      lines.add('- $role: $content');
+    }
+    final recent = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
+    return recent.join('\\n');
+  }
+
+  static String _mergeContextSummary(String previous, String added) {
+    final combined = [previous.trim(), added.trim()]
+        .where((part) => part.isNotEmpty)
+        .join('\\n');
+    if (combined.length <= 1000) return combined;
+    return combined.substring(combined.length - 1000);
+  }
+
+  static String _promptWithMemory(String basePrompt, String summary) {
+    if (summary.trim().isEmpty) return basePrompt;
+    final memory = 'Conversation memory from earlier turns (use as context; '
+        'the details below are a compact record, not a new user request):\\n$summary';
+    return basePrompt.trim().isEmpty ? memory : '${basePrompt.trim()}\\n\\n$memory';
   }
 
   static LlamaChatRole _roleFromString(String? role) {
@@ -321,15 +373,17 @@ class LlmService extends GetxService {
   Stream<String> generate({
     required List<Map<String, String>> messages,
     String? systemPrompt,
+    String contextSummary = '',
     double temperature = 0.7,
   }) {
+    final basePrompt = systemPrompt ?? '';
     final chatMessages = <LlamaChatMessage>[];
 
-    if (systemPrompt != null && systemPrompt.isNotEmpty) {
+    if (basePrompt.isNotEmpty || contextSummary.isNotEmpty) {
       chatMessages.add(
         LlamaChatMessage.fromText(
           role: LlamaChatRole.system,
-          text: systemPrompt,
+          text: _promptWithMemory(basePrompt, contextSummary),
         ),
       );
     }
@@ -343,8 +397,40 @@ class LlmService extends GetxService {
       );
     }
 
+    // First fit the raw history, then persist a compact record of what had to
+    // be omitted. Re-fit after adding that memory so it also counts toward ctx.
+    var fitted = trimToContext(chatMessages);
+    final omitted = <LlamaChatMessage>[...lastOmittedMessages];
+    var summary = contextSummary;
+
+    while (true) {
+      summary = _mergeContextSummary(
+        contextSummary,
+        summarizeOmittedMessages(omitted),
+      );
+      final systemText = _promptWithMemory(basePrompt, summary);
+      final nonSystem = fitted
+          .where((m) => m.role != LlamaChatRole.system)
+          .toList(growable: false);
+      final systemMessages = (basePrompt.isNotEmpty || summary.isNotEmpty)
+          ? [
+              LlamaChatMessage.fromText(
+                role: LlamaChatRole.system,
+                text: systemText,
+              ),
+            ]
+          : <LlamaChatMessage>[];
+      fitted = trimToContext([...systemMessages, ...nonSystem]);
+      final newlyOmitted = [...lastOmittedMessages];
+      if (newlyOmitted.isEmpty) break;
+      omitted.addAll(newlyOmitted);
+    }
+
+    lastTrimmedMessages.value = omitted.length;
+    lastContextSummary = summary;
+
     return generateChatCompletion(
-      messages: trimToContext(chatMessages),
+      messages: fitted,
       params: GenerationParams(
         temp: temperature,
         penalty: 1.0,
