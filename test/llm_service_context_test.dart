@@ -76,6 +76,38 @@ void main() {
       );
     });
 
+
+    test('trims complete user-assistant turns instead of orphaning replies', () {
+      final messages = <LlamaChatMessage>[
+        _msg(LlamaChatRole.system, 'You are helpful.'),
+        _msg(LlamaChatRole.user, 'old question ${'a' * 900}'),
+        _msg(LlamaChatRole.assistant, 'old answer ${'b' * 900}'),
+        _msg(LlamaChatRole.user, 'new question'),
+        _msg(LlamaChatRole.assistant, 'new answer'),
+      ];
+
+      final trimmed = llm.trimToContext(messages);
+      final conversation = trimmed
+          .where((m) => m.role != LlamaChatRole.system)
+          .toList();
+
+      expect(conversation, hasLength(2));
+      expect(conversation.first.role, LlamaChatRole.user);
+      expect(conversation.last.role, LlamaChatRole.assistant);
+      expect(conversation.first.content, 'new question');
+      expect(llm.lastOmittedMessages, hasLength(2));
+    });
+
+    test('creates a compact memory from omitted user and assistant turns', () {
+      final summary = LlmService.summarizeOmittedMessages([
+        _msg(LlamaChatRole.user, 'What did we decide about the project?'),
+        _msg(LlamaChatRole.assistant, 'We decided to preserve chat history.'),
+      ]);
+
+      expect(summary, contains('User: What did we decide'));
+      expect(summary, contains('Assistant: We decided'));
+    });
+
     test('larger context windows preserve more history', () {
       final messages = <LlamaChatMessage>[
         for (var i = 0; i < 6; i++)
