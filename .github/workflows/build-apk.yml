@@ -3,7 +3,7 @@ name: Build ARM64 APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, fix/gemma-context-budget, fix/gemma-context-budget-side-by-side ]
+    branches: [ main, fix/gemma-context-budget, fix/gemma-context-budget-side-by-side, fix/context-memory-thought-ui ]
   pull_request:
     branches: [ main ]
 
@@ -40,6 +40,9 @@ jobs:
 
       - name: Get dependencies
         run: flutter pub get
+
+      - name: Run Flutter tests
+        run: flutter test
 
       - name: Build APK (arm64-v8a)
         run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation --verbose
