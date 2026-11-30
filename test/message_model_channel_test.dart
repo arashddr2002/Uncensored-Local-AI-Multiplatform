@@ -5,7 +5,7 @@ void main() {
   test('assistant history keeps final answer but excludes thought channel', () {
     final message = MessageModel(
       role: MessageRole.assistant,
-      content: '<|channel>thought\\nprivate draft<channel|>Final answer',
+      content: '<|channel>thought\nprivate draft<channel|>Final answer',
     );
 
     expect(message.toLlamaMessage()['content'], 'Final answer');
