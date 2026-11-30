@@ -45,7 +45,17 @@ jobs:
         run: flutter test test/llm_service_context_test.dart test/message_model_channel_test.dart test/widget_test.dart
 
       - name: Build APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation --verbose
+        run: |
+          for attempt in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation --verbose; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Build failed; waiting before retry $((attempt + 1))..."
+            sleep $((attempt * 30))
+          done
 
       - name: List build outputs
         if: always()
