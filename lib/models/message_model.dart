@@ -45,7 +45,7 @@ class MessageModel extends HiveObject {
     if (role != MessageRole.assistant) return content;
 
     final marker = RegExp(
-      r'<\\|channel\\|?>\\s*(thought|analysis|final)\\s*|<channel\\|>',
+      r'<\|channel\|?>\s*(thought|analysis|final)\s*|<channel\|>',
       caseSensitive: false,
     );
     if (!marker.hasMatch(content)) return content;
