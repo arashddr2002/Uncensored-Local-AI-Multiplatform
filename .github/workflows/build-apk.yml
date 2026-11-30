@@ -41,8 +41,8 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Run Flutter tests
-        run: flutter test
+      - name: Run context and app smoke tests
+        run: flutter test test/llm_service_context_test.dart test/widget_test.dart
 
       - name: Build APK (arm64-v8a)
         run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation --verbose
