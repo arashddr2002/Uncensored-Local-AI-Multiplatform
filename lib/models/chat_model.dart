@@ -31,6 +31,10 @@ class ChatModel extends HiveObject {
   @HiveField(7)
   String contextSummary;
 
+  // Number of non-system messages already represented in contextSummary.
+  @HiveField(8)
+  int contextSummaryMessageCount;
+
   ChatModel({
     required this.id,
     this.title = 'New Chat',
@@ -40,6 +44,7 @@ class ChatModel extends HiveObject {
     DateTime? createdAt,
     DateTime? updatedAt,
     this.contextSummary = '',
+    this.contextSummaryMessageCount = 0,
   })  : messages = messages ?? [],
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
