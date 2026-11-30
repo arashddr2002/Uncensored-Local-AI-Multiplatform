@@ -20,7 +20,7 @@ class _ParsedChannels {
 
   factory _ParsedChannels.parse(String raw) {
     final marker = RegExp(
-      r'<\\|channel\\|?>\\s*(thought|analysis|final)\\s*|<channel\\|>',
+      r'<\|channel\|?>\s*(thought|analysis|final)\s*|<channel\|>',
       caseSensitive: false,
     );
     if (!marker.hasMatch(raw)) return _ParsedChannels(finalText: raw);
@@ -41,8 +41,6 @@ class _ParsedChannels {
       if (nextChannel != null) {
         channel = nextChannel.toLowerCase();
       } else {
-        // The app/model's closing channel marker means subsequent plain text
-        // belongs to the user-facing answer unless another channel opens.
         channel = 'final';
       }
       cursor = match.end;
@@ -50,7 +48,54 @@ class _ParsedChannels {
     if (cursor < raw.length) parts[channel]!.write(raw.substring(cursor));
 
     return _ParsedChannels(
-      thought: parts['thought']!.toString().trim(  Widget _buildContent(BuildContext context, bool isUser) {
+      thought: parts['thought']!.toString().trim(),
+      analysis: parts['analysis']!.toString().trim(),
+      finalText: parts['final']!.toString().trim(),
+    );
+  }
+}
+
+class ChatBubble extends StatelessWidget {
+  final MessageModel message;
+  /// If true, this is the last AI message and we show speed info
+  final bool showSpeed;
+
+  const ChatBubble({super.key, required this.message, this.showSpeed = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final isUser = message.isUser;
+    final isSmall = MediaQuery.of(context).size.width < 600;
+    final hPad = isSmall ? 16.0 : 24.0;
+
+    return Container(
+      width: double.infinity,
+      color: isUser ? Colors.transparent : context.bgMsgAi,
+      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: isUser ? context.textM : AppColors.accent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              isUser ? Icons.person_rounded : Icons.bolt_rounded,
+              size: 16,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(child: _buildContent(context, isUser)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, bool isUser) {
     if (isUser) {
       return Padding(
         padding: const EdgeInsets.only(top: 3),
@@ -68,7 +113,9 @@ class _ParsedChannels {
     final parsed = _ParsedChannels.parse(message.content);
     final copyText = parsed.finalText.isNotEmpty
         ? parsed.finalText
-        : [parsed.thought, parsed.analysis].where((s) => s.isNotEmpty).join('\\n\\n');
+        : [parsed.thought, parsed.analysis]
+            .where((s) => s.isNotEmpty)
+            .join('\n\n');
 
     Widget markdown(String data) => MarkdownBody(
           data: data,
@@ -122,7 +169,11 @@ class _ParsedChannels {
               leading: Icon(Icons.psychology_alt_rounded, color: context.textD, size: 20),
               title: Text(
                 'متن تحلیل تولیدشده توسط مدل',
-                style: TextStyle(fontSize: 13, color: context.textD, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: context.textD,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               subtitle: Text(
                 'اختیاری · برای مشاهده باز کن',
@@ -171,44 +222,6 @@ class _ParsedChannels {
                     ),
                   ),
                 ),
-                if (showSpeed) ...[
-                  const SizedBox(width: 12),
-                  Obx(() {
-                    final llm = Get.find<LlmService>();
-                    final speed = llm.isGenerating.value
-                        ? llm.tokensPerSecond.value
-                        : llm.lastGenerationSpeed.value;
-                    if (speed <= 0) return const SizedBox.shrink();
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.speed_rounded, size: 14, color: context.textD),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${speed.toStringAsFixed(1)} t/s',
-                          style: TextStyle(fontSize: 12, color: context.textD),
-                        ),
-                      ],
-                    );
-                  }),
-                ],
-              ],
-            ),
-          ),
-      ],
-    );
-  }
- mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.copy_rounded, size: 14, color: context.textD),
-                        const SizedBox(width: 4),
-                        Text('Copy', style: TextStyle(fontSize: 12, color: context.textD)),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Speed indicator (on the last AI message)
                 if (showSpeed) ...[
                   const SizedBox(width: 12),
                   Obx(() {
